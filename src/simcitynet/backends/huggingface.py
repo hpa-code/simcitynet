@@ -29,13 +29,19 @@ def _require_transformers() -> tuple[Any, Any]:
 class Mask2FormerSegmenter:
     """Semantic segmentation with a Mask2Former checkpoint from the Hugging Face Hub."""
 
-    def __init__(self, model_id: str, device: str = "cpu") -> None:
+    def __init__(self, model_id: str, device: str = "cpu", *, revision: str | None = None) -> None:
         torch, transformers = _require_transformers()
         self._torch = torch
         self.model_id = model_id
         self.device = device
-        self.processor = transformers.AutoImageProcessor.from_pretrained(model_id)
-        self.model = transformers.Mask2FormerForUniversalSegmentation.from_pretrained(model_id)
+        self.revision = revision
+        self.processor = transformers.AutoImageProcessor.from_pretrained(
+            model_id, revision=revision
+        )
+        self.model = transformers.Mask2FormerForUniversalSegmentation.from_pretrained(
+            model_id, revision=revision
+        )
+        self.resolved_revision = getattr(self.model.config, "_commit_hash", None)
         self.model.to(device).eval()
         self._labels = {int(k): str(v).lower() for k, v in self.model.config.id2label.items()}
 
@@ -56,13 +62,19 @@ class Mask2FormerSegmenter:
 class DPTDepthEstimator:
     """Monocular relative inverse depth with a DPT checkpoint (larger = closer)."""
 
-    def __init__(self, model_id: str, device: str = "cpu") -> None:
+    def __init__(self, model_id: str, device: str = "cpu", *, revision: str | None = None) -> None:
         torch, transformers = _require_transformers()
         self._torch = torch
         self.model_id = model_id
         self.device = device
-        self.processor = transformers.AutoImageProcessor.from_pretrained(model_id)
-        self.model = transformers.AutoModelForDepthEstimation.from_pretrained(model_id)
+        self.revision = revision
+        self.processor = transformers.AutoImageProcessor.from_pretrained(
+            model_id, revision=revision
+        )
+        self.model = transformers.AutoModelForDepthEstimation.from_pretrained(
+            model_id, revision=revision
+        )
+        self.resolved_revision = getattr(self.model.config, "_commit_hash", None)
         self.model.to(device).eval()
 
     def estimate(self, image: RGBImage) -> NDArray[np.floating]:
@@ -73,4 +85,4 @@ class DPTDepthEstimator:
         resized = torch.nn.functional.interpolate(
             predicted.unsqueeze(1), size=image.shape[:2], mode="bicubic", align_corners=False
         )
-        return np.asarray(resized.squeeze().float().cpu().numpy(), dtype=np.float32)
+        return np.asarray(resized[0, 0].float().cpu().numpy(), dtype=np.float32)

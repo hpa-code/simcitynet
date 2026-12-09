@@ -38,7 +38,14 @@ class VegetationResult:
 
 def normalize_depth(depth: NDArray[np.floating]) -> NDArray[np.float32]:
     """Min-max normalise a depth map to [0, 1]; a constant map becomes all ones."""
-    d = np.nan_to_num(np.asarray(depth, dtype=np.float32))
+    d = np.asarray(depth, dtype=np.float64)
+    if d.ndim != 2 or not d.size:
+        raise ValueError("Depth must be a nonempty 2-D map")
+    if not np.isfinite(d).all():
+        raise ValueError("Depth values must be finite")
+    scale = float(np.abs(d).max())
+    if scale:
+        d = d / scale
     lo, hi = float(d.min()), float(d.max())
     if hi - lo <= 1e-12:
         return np.ones_like(d, dtype=np.float32)
@@ -54,6 +61,11 @@ def hsv_mask(image: RGBImage, hsv_range: HSVRange) -> NDArray[np.bool_]:
 
 def depth_weighted_index(mask: NDArray[np.bool_], weights: NDArray[np.floating]) -> float:
     """``Σ mask·w / Σ w``; falls back to the plain pixel fraction if all weights are zero."""
+    if mask.ndim != 2 or mask.shape != weights.shape or not mask.size:
+        raise ValueError("Mask and weights must be nonempty, aligned 2-D maps")
+    if not np.isfinite(weights).all() or np.any(weights < 0):
+        raise ValueError("Depth weights must be finite and non-negative")
+    weights = np.asarray(weights, dtype=np.float64)
     total = float(weights.sum())
     if total <= 0:
         return float(mask.mean()) if mask.size else 0.0

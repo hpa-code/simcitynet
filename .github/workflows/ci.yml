@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -100,6 +101,7 @@ jobs:
           /tmp/wheel-env/bin/pip install dist/*.whl
           cd /tmp && /tmp/wheel-env/bin/python -c "import simcitynet, numpy as np; e = simcitynet.SimCityNet(blocks=['color']).embed(np.zeros((8, 8, 3), 'uint8')); print(simcitynet.__version__, e.raw.shape)"
           /tmp/wheel-env/bin/simcitynet --version
+          /tmp/wheel-env/bin/python -m simcitynet --version
       - name: Build documentation (strict)
         run: |
           python -m pip install -e ".[docs]"

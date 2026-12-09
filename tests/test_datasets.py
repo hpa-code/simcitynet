@@ -58,6 +58,7 @@ def test_fetch_examples_downloads_and_writes_credits(tmp_path, fake_network):
     n_calls = len(fake_network)
     datasets.fetch_examples(tmp_path, names=["dublin"])  # cached: no second download
     assert len(fake_network) == n_calls + 1
+    assert {c.name for c in datasets.credits_table(tmp_path)} == {"dublin", "doha"}
 
 
 def test_fetch_examples_rejects_unknown_names(tmp_path, fake_network):

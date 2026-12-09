@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ._version import __version__
+from .config import _is_integer
 
 API = "https://commons.wikimedia.org/w/api.php"
 USER_AGENT = f"simcitynet/{__version__} (https://github.com/hpa-code/simcitynet)"
@@ -119,6 +120,8 @@ def fetch_examples(
     Returns:
         Paths of the downloaded JPEG files, named ``<name>.jpg``.
     """
+    if not _is_integer(width) or width < 1:
+        raise ValueError("width must be a positive integer")
     folder = Path(dest)
     folder.mkdir(parents=True, exist_ok=True)
     chosen = [e for e in EXAMPLES if names is None or e.name in names]
@@ -126,30 +129,30 @@ def fetch_examples(
         known = sorted(e.name for e in EXAMPLES)
         raise ValueError(f"Unknown example name(s); choose from {known}")
     paths: list[Path] = []
-    credits: list[Credit] = []
+    credits = (
+        {c.name: c for c in credits_table(folder)} if (folder / "CREDITS.csv").exists() else {}
+    )
     for ex in chosen:
         url, meta = _lookup(ex.commons_file, width)
         path = folder / f"{ex.name}.jpg"
         if overwrite or not path.exists():
             _download(url, path)
         paths.append(path)
-        credits.append(
-            Credit(
-                name=ex.name,
-                city=ex.city,
-                region=ex.region,
-                author=_strip_html(meta.get("Artist", "")) or "unknown",
-                license=_strip_html(meta.get("LicenseShortName", "")) or "see source",
-                license_url=meta.get("LicenseUrl", ""),
-                source_url=meta.get("descriptionurl", ""),
-            )
+        credits[ex.name] = Credit(
+            name=ex.name,
+            city=ex.city,
+            region=ex.region,
+            author=_strip_html(meta.get("Artist", "")) or "unknown",
+            license=_strip_html(meta.get("LicenseShortName", "")) or "see source",
+            license_url=meta.get("LicenseUrl", ""),
+            source_url=meta.get("descriptionurl", ""),
         )
     with (folder / "CREDITS.csv").open("w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
         writer.writerow(
             ["name", "city", "region", "author", "license", "license_url", "source_url"]
         )
-        for c in credits:
+        for c in credits.values():
             writer.writerow(
                 [c.name, c.city, c.region, c.author, c.license, c.license_url, c.source_url]
             )

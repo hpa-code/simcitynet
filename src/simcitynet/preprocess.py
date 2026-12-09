@@ -13,17 +13,25 @@ from .config import Config
 def to_rgb_array(image: Image.Image | NDArray[np.generic]) -> RGBImage:
     """Convert a PIL image or array (gray, RGB or RGBA; uint8 or float in [0, 1]) to RGB uint8."""
     if isinstance(image, Image.Image):
-        return np.asarray(image.convert("RGB"), dtype=np.uint8).copy()
+        from PIL import ImageOps
+
+        image = np.asarray(ImageOps.exif_transpose(image).convert("RGB"), dtype=np.uint8).copy()
     arr = np.asarray(image)
     if arr.ndim == 2:
         arr = np.stack([arr] * 3, axis=-1)
     if arr.ndim != 3 or arr.shape[2] not in (3, 4):
         raise ValueError(f"Expected an (H, W), (H, W, 3) or (H, W, 4) image, got shape {arr.shape}")
     arr = arr[..., :3]
-    if np.issubdtype(arr.dtype, np.floating):
-        if arr.size and float(np.nanmax(arr)) <= 1.0:
-            arr = arr * 255.0
-        arr = np.clip(np.nan_to_num(arr), 0, 255)
+    if not arr.size:
+        raise ValueError("Image must not be empty")
+    if not np.issubdtype(arr.dtype, np.number) or np.iscomplexobj(arr):
+        raise ValueError("Image must contain real numeric values")
+    if not np.isfinite(arr).all():
+        raise ValueError("Image values must be finite")
+    if arr.min() < 0 or arr.max() > 255:
+        raise ValueError("Image values must be in [0, 255] (or floats in [0, 1])")
+    if np.issubdtype(arr.dtype, np.floating) and float(arr.max()) <= 1.0:
+        arr = arr * 255.0
     return np.ascontiguousarray(arr.astype(np.uint8))
 
 
@@ -35,7 +43,7 @@ def crop_black_borders(
     Mirrors the paper's first step ("thresholded to identify the primary content window").
     Returns the input unchanged if nothing would remain.
     """
-    gray = image.mean(axis=2)
+    gray = np.asarray(Image.fromarray(image).convert("L"))
     bright = gray > threshold
     rows = np.flatnonzero(bright.mean(axis=1) > min_fraction)
     cols = np.flatnonzero(bright.mean(axis=0) > min_fraction)

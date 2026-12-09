@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from typing import Any
 
 import numpy as np
@@ -78,6 +78,12 @@ class SimCityNet:
         self._surface_segmenter = surface_segmenter
         self._detector = detector
         self._device: str | None = None
+        self._custom_backends = {
+            "vegetation_segmenter": vegetation_segmenter is not None,
+            "depth_estimator": depth_estimator is not None,
+            "surface_segmenter": surface_segmenter is not None,
+            "detector": detector is not None,
+        }
 
     # ----------------------------------------------------------------------------- models
     @property
@@ -94,7 +100,7 @@ class SimCityNet:
 
             log.info("Loading vegetation segmenter %s", self.config.vegetation_model)
             self._vegetation_segmenter = Mask2FormerSegmenter(
-                self.config.vegetation_model, self.device
+                self.config.vegetation_model, self.device, revision=self.config.vegetation_revision
             )
         return self._vegetation_segmenter
 
@@ -104,7 +110,9 @@ class SimCityNet:
             from .backends.huggingface import DPTDepthEstimator
 
             log.info("Loading depth model %s", self.config.depth_model)
-            self._depth_estimator = DPTDepthEstimator(self.config.depth_model, self.device)
+            self._depth_estimator = DPTDepthEstimator(
+                self.config.depth_model, self.device, revision=self.config.depth_revision
+            )
         return self._depth_estimator
 
     @property
@@ -113,7 +121,9 @@ class SimCityNet:
             from .backends.huggingface import Mask2FormerSegmenter
 
             log.info("Loading surface segmenter %s", self.config.surface_model)
-            self._surface_segmenter = Mask2FormerSegmenter(self.config.surface_model, self.device)
+            self._surface_segmenter = Mask2FormerSegmenter(
+                self.config.surface_model, self.device, revision=self.config.surface_revision
+            )
         return self._surface_segmenter
 
     @property
@@ -122,7 +132,9 @@ class SimCityNet:
             from .backends.yolo import YOLODetector
 
             log.info("Loading detector %s", self.config.detector_weights)
-            self._detector = YOLODetector(self.config.detector_weights, self.device)
+            self._detector = YOLODetector(
+                self.config.detector_weights, self.device, confidence=self.config.detection_conf
+            )
         return self._detector
 
     # ---------------------------------------------------------------------------- compute
@@ -133,12 +145,11 @@ class SimCityNet:
         vector = np.full(len(FEATURE_NAMES), np.nan)
         index = {n: i for i, n in enumerate(FEATURE_NAMES)}
         preview = downsize(rgb, cfg.preview_side)
-        scale = preview.shape[1] / rgb.shape[1]
+        scale_x = preview.shape[1] / rgb.shape[1]
+        scale_y = preview.shape[0] / rgb.shape[0]
 
         colors = dominant_colors(rgb, cfg.n_colors, cfg.color_sample_pixels, cfg.random_state)
         if "color" in self.blocks:
-            if cfg.n_colors != 5:
-                raise ValueError("The 33-D embedding requires n_colors=5")
             vector[index["color1_r"] : index["color1_r"] + 20] = colors.vector()
 
         result = SceneResult(name=name, vector=vector, colors=colors, preview=preview)
@@ -173,7 +184,12 @@ class SimCityNet:
                 Detection(
                     d.label,
                     d.confidence,
-                    (d.box[0] * scale, d.box[1] * scale, d.box[2] * scale, d.box[3] * scale),
+                    (
+                        d.box[0] * scale_x,
+                        d.box[1] * scale_y,
+                        d.box[2] * scale_x,
+                        d.box[3] * scale_y,
+                    ),
                 )
                 for d in dyn.detections
                 if d.label in wanted
@@ -182,6 +198,8 @@ class SimCityNet:
         if "surfaces" in self.blocks:
             seg = self.surface_segmenter
             label_map = seg.segment(rgb)
+            if label_map.shape != rgb.shape[:2]:
+                raise ValueError("Surface segmentation must match the image shape")
             shares = surface_shares(label_map, seg.labels, cfg.surface_fallback_ids)
             for cls in SURFACE_CLASSES:
                 vector[index[f"{cls}_share"]] = shares[cls]
@@ -210,14 +228,14 @@ class SimCityNet:
         Returns:
             An :class:`~simcitynet.Embeddings` with one row per image.
         """
-        scenes: list[SceneResult] = []
-        for i, (name, image) in enumerate(iter_inputs(images, names)):
-            if progress:
-                log.info("[%d] embedding %s", i + 1, name)
-            scenes.append(self.analyze(image, name))
-        if not scenes:
-            raise ValueError("No images found")
-        return self._collect(scenes, keep_scenes)
+
+        def results() -> Iterator[SceneResult]:
+            for i, (name, image) in enumerate(iter_inputs(images, names)):
+                if progress:
+                    log.info("[%d] embedding %s", i + 1, name)
+                yield self.analyze(image, name)
+
+        return self._collect(results(), keep_scenes)
 
     def embed_video(
         self,
@@ -233,38 +251,60 @@ class SimCityNet:
         :attr:`Embeddings.meta` holds the time in seconds.
         """
         stem = os.path.splitext(os.path.basename(os.fspath(path)))[0]
-        scenes = []
-        for t, frame in sample_video_frames(path, every, max_frames):
-            scene = self.analyze(frame, f"{stem}@{t:.1f}s")
-            scene.timestamp = t
-            scenes.append(scene)
-        if not scenes:
-            raise ValueError(f"No frames could be read from {path}")
-        return self._collect(scenes, keep_scenes)
 
-    def _collect(self, scenes: list[SceneResult], keep_scenes: bool) -> Embeddings:
+        def results() -> Iterator[SceneResult]:
+            for t, frame in sample_video_frames(path, every, max_frames):
+                # Preserve sub-frame precision; one decimal merges frames at >= 20 fps.
+                stamp = str(t)
+                scene = self.analyze(frame, f"{stem}@{stamp}s")
+                scene.timestamp = t
+                yield scene
+
+        return self._collect(results(), keep_scenes)
+
+    def _collect(self, results: Iterable[SceneResult], keep_scenes: bool) -> Embeddings:
+        vectors = []
+        names = []
+        metadata = []
+        scenes: list[SceneResult] | None = [] if keep_scenes else None
+        for scene in results:
+            names.append(scene.name)
+            vectors.append(scene.vector)
+            metadata.append(
+                {
+                    "timestamp": np.nan if scene.timestamp is None else scene.timestamp,
+                    **{
+                        f"vegetation_{k}": scene.vegetation_per_class.get(k, np.nan)
+                        for k in ("tree", "grass", "plant")
+                    },
+                }
+            )
+            if scenes is not None:
+                scenes.append(scene)
+        if not vectors:
+            raise ValueError("No images or video frames found")
         raw = pd.DataFrame(
-            np.vstack([s.vector for s in scenes]),
-            index=pd.Index([s.name for s in scenes], name="image"),
-            columns=list(FEATURE_NAMES),
+            np.vstack(vectors), index=pd.Index(names, name="image"), columns=list(FEATURE_NAMES)
         )
-        meta = pd.DataFrame(
-            {
-                "timestamp": np.array(
-                    [np.nan if s.timestamp is None else s.timestamp for s in scenes], dtype=float
-                ),
-                **{
-                    f"vegetation_{k}": [s.vegetation_per_class.get(k, np.nan) for s in scenes]
-                    for k in ("tree", "grass", "plant")
-                },
-            },
-            index=raw.index,
-        )
+        meta = pd.DataFrame(metadata, index=raw.index)
         needs_models = any(b != "color" for b in self.blocks)
         record = provenance.collect(
             self.config.to_dict(), self.device if needs_models else "cpu", list(self.blocks)
         )
-        return Embeddings(raw, scenes=scenes if keep_scenes else None, meta=meta, provenance=record)
+        active = {
+            "vegetation_segmenter": "vegetation" in self.blocks,
+            "depth_estimator": "vegetation" in self.blocks and self.config.depth_weighting,
+            "surface_segmenter": "surfaces" in self.blocks,
+            "detector": bool({"pedestrians", "vehicles"} & set(self.blocks)),
+        }
+        record["backends"] = {
+            name: provenance.describe_backend(
+                getattr(self, f"_{name}"), self._custom_backends[name]
+            )
+            for name, used in active.items()
+            if used
+        }
+        return Embeddings(raw, scenes=scenes, meta=meta, provenance=record)
 
 
 def _surface_codes(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import cv2
 import matplotlib
 import numpy as np
 import pytest
@@ -119,3 +120,14 @@ def scenes() -> list[np.ndarray]:
     c = street_scene()
     c[60:, :] = ROAD  # all road, no sidewalk
     return [a, b, c]
+
+
+@pytest.fixture
+def video(tmp_path):
+    path = tmp_path / "clip.avi"
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (160, 120))
+    assert writer.isOpened()
+    for _ in range(25):
+        writer.write(cv2.cvtColor(street_scene(), cv2.COLOR_RGB2BGR))
+    writer.release()
+    return path

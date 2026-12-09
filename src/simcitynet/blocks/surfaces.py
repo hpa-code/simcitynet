@@ -18,8 +18,8 @@ def surface_shares(
 ) -> dict[str, float]:
     """Fraction of pixels labelled road, sidewalk and building (sum ≤ 1)."""
     total = segmentation.size
-    if total == 0:
-        raise ValueError("Empty segmentation map")
+    if total == 0 or segmentation.ndim != 2 or not np.issubdtype(segmentation.dtype, np.integer):
+        raise ValueError("Expected a nonempty 2-D integer segmentation map")
     ids = find_label_ids(labels, SURFACE_CLASSES, fallback_ids)
     return {
         name: (float(np.count_nonzero(segmentation == ids[name])) / total if name in ids else 0.0)
