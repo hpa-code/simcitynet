@@ -65,10 +65,11 @@ class Detector(Protocol):
 def find_label_ids(
     labels: Mapping[int, str], wanted: Sequence[str], fallback: Mapping[str, int]
 ) -> dict[str, int]:
-    """Map wanted class names to ids, by name first and by ``fallback`` ids otherwise.
+    """Map wanted class names to IDs, using fallbacks only for unnamed or generic IDs.
 
     Matching is case-insensitive and also accepts ADE20K-style names such as
     ``"tree"`` inside ``"tree;trees"``.
+    A fallback never overrides an explicitly different label in a custom model.
     """
     normalized = {i: str(n).lower() for i, n in labels.items()}
     out: dict[str, int] = {}
@@ -84,6 +85,9 @@ def find_label_ids(
         ]
         if partial:
             out[name] = partial[0]
-        elif name in fallback:
+        elif name in fallback and (
+            fallback[name] not in normalized
+            or normalized[fallback[name]].startswith(("label_", "class_"))
+        ):
             out[name] = fallback[name]
     return out

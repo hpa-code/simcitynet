@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.24"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -54,6 +54,7 @@ dependencies = [
 [project.optional-dependencies]
 models = [
   "torch>=2.2",
+  "torchvision>=0.17",
   "transformers>=4.40,<6",
 ]
 yolo = [
@@ -104,6 +105,11 @@ include = [
   "CITATION.cff",
   "MODEL_LICENSES.md",
   "CONTRIBUTING.md",
+  "docs",
+  "examples",
+  "mkdocs.yml",
+  "noxfile.py",
+  "PUBLISHING.md",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -146,11 +152,6 @@ markers = [
 [tool.coverage.run]
 source = ["simcitynet"]
 branch = true
-omit = [
-  # Thin adapters around third-party models; exercised by the `slow` tests instead.
-  "*/simcitynet/backends/huggingface.py",
-  "*/simcitynet/backends/yolo.py",
-]
 
 [tool.coverage.report]
 fail_under = 80

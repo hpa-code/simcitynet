@@ -7,6 +7,7 @@ licensed under AGPL-3.0; see MODEL_LICENSES.md.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 from PIL import Image
 
@@ -16,7 +17,11 @@ from .base import Detection, RGBImage
 class YOLODetector:
     """Object detection with Ultralytics YOLO weights (downloaded on first use)."""
 
-    def __init__(self, weights: str = "yolov9e.pt", device: str = "cpu") -> None:
+    def __init__(
+        self, weights: str = "yolov9e.pt", device: str = "cpu", *, confidence: float = 0.0
+    ) -> None:
+        if not 0 <= confidence <= 1:
+            raise ValueError("confidence must be in [0, 1]")
         try:
             from ultralytics import YOLO
         except ImportError as exc:  # pragma: no cover - exercised only without the extra
@@ -26,12 +31,13 @@ class YOLODetector:
             ) from exc
         self.weights = weights
         self.device = device
-        self.model = YOLO(weights)
+        self.confidence = confidence
+        self.model: Any = YOLO(weights)
 
     def detect(self, image: RGBImage) -> Sequence[Detection]:
-        # conf=0.01 keeps low-confidence boxes; the pipeline applies the configured threshold.
+        # Never discard boxes below an unrelated, hard-coded confidence threshold.
         result = self.model.predict(
-            Image.fromarray(image), conf=0.01, device=self.device, verbose=False
+            Image.fromarray(image), conf=self.confidence, device=self.device, verbose=False
         )[0]
         names = result.names
         boxes = result.boxes

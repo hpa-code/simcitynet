@@ -16,6 +16,7 @@ from .config import Config
 from .embedder import ALL_BLOCKS, SimCityNet
 from .embeddings import Embeddings
 from .features import FEATURES
+from .io import unique_name
 
 app = typer.Typer(
     name="simcitynet",
@@ -81,7 +82,13 @@ def embed(
 
     raw = pd.concat([p.raw for p in parts])
     meta = pd.concat([p.meta for p in parts])
-    result = Embeddings(raw, meta=meta, provenance=parts[0].provenance)
+    seen: set[str] = set()
+    raw.index = pd.Index([unique_name(str(name), seen) for name in raw.index], name="image")
+    meta.index = raw.index
+    record = dict(parts[0].provenance)
+    record["inputs"] = [str(path) for path in inputs]
+    record["video_sampling_seconds"] = every
+    result = Embeddings(raw, meta=meta, provenance=record)
     path = result.save(output)
     typer.echo(f"Wrote {len(result)} embeddings to {path}")
 

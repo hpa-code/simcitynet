@@ -23,7 +23,10 @@ NormalizeMethod = Literal["batch", "fixed", "none"]
 
 def fixed_bounds(count_caps: Mapping[str, float] | None = None) -> pd.Series:
     """Upper bound used by ``normalize="fixed"`` for each of the 33 features."""
-    caps = dict(Config().count_caps if count_caps is None else count_caps)
+    caps = dict(Config().count_caps)
+    if count_caps is not None:
+        Config(count_caps=dict(count_caps))
+        caps.update(count_caps)
     bounds: dict[str, float] = {}
     for name in FEATURE_NAMES:
         if name in BLOCKS["color"]:
@@ -41,10 +44,13 @@ def normalize(
     count_caps: Mapping[str, float] | None = None,
 ) -> pd.DataFrame:
     """Scale an ``(n, 33)`` embedding table. Missing values stay missing."""
+    values = raw.to_numpy(dtype=float)
+    if raw.columns.has_duplicates or np.isinf(values).any() or np.any(values < 0):
+        raise ValueError("Features must be unique, non-negative and finite (or NaN)")
     if method == "none":
         return raw.astype(float).copy()
     if method == "batch":
-        maxima = raw.abs().max(axis=0, skipna=True).astype(float)
+        maxima = raw.max(axis=0, skipna=True).astype(float)
         maxima = maxima.where(maxima > 0, 1.0).fillna(1.0)
         return raw.astype(float).div(maxima, axis=1)
     if method == "fixed":

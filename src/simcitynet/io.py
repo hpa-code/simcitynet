@@ -6,6 +6,8 @@ import glob
 import os
 import sys
 from collections.abc import Callable, Iterable, Iterator
+from itertools import zip_longest
+from math import isfinite
 from pathlib import Path
 from typing import Union
 
@@ -14,10 +16,23 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image, ImageOps
 
+from .config import _is_integer
+
 IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"})
 
 #: Anything :meth:`simcitynet.SimCityNet.embed` accepts as one image.
 ImageLike = Union[str, os.PathLike, Image.Image, NDArray[np.generic]]  # noqa: UP007
+
+
+def unique_name(name: str, seen: set[str]) -> str:
+    """Reserve a name, adding a suffix until it is unique within a collection."""
+    base = name
+    suffix = 0
+    while name in seen:
+        suffix += 1
+        name = f"{base}_{suffix}"
+    seen.add(name)
+    return name
 
 
 _PIL_OPEN = Image.open
@@ -57,10 +72,16 @@ def expand_paths(sources: Iterable[str | os.PathLike[str]]) -> list[Path]:
         s = str(src)
         p = Path(s)
         if p.is_dir():
-            out.extend(sorted(f for f in p.iterdir() if f.suffix.lower() in IMAGE_SUFFIXES))
+            out.extend(
+                sorted(f for f in p.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_SUFFIXES)
+            )
         elif any(ch in s for ch in "*?["):
             out.extend(
-                sorted(Path(m) for m in glob.glob(s) if Path(m).suffix.lower() in IMAGE_SUFFIXES)
+                sorted(
+                    Path(m)
+                    for m in glob.glob(s)
+                    if Path(m).is_file() and Path(m).suffix.lower() in IMAGE_SUFFIXES
+                )
             )
         else:
             out.append(p)
@@ -76,30 +97,28 @@ def iter_inputs(
     ``image_1``... unless ``names`` is given.
     """
     if isinstance(images, (str, os.PathLike, Image.Image, np.ndarray)):
-        items: list[ImageLike] = [images]
+        items: Iterable[ImageLike] = [images]
     else:
-        items = list(images)
+        items = images
 
-    expanded: list[tuple[str | None, ImageLike]] = []
-    for item in items:
-        if isinstance(item, (str, os.PathLike)):
-            for path in expand_paths([item]):
-                expanded.append((path.stem, path))
-        else:
-            expanded.append((None, item))
+    def expanded() -> Iterator[tuple[str | None, ImageLike]]:
+        for item in items:
+            if isinstance(item, (str, os.PathLike)):
+                for path in expand_paths([item]):
+                    yield path.stem, path
+            else:
+                yield None, item
 
-    given = list(names) if names is not None else None
-    if given is not None and len(given) != len(expanded):
-        raise ValueError(f"Got {len(given)} names for {len(expanded)} images")
-
-    seen: dict[str, int] = {}
-    for i, (stem, item) in enumerate(expanded):
-        name = given[i] if given is not None else (stem or f"image_{i}")
-        if name in seen:  # keep names unique so they can index a DataFrame
-            seen[name] += 1
-            name = f"{name}_{seen[name]}"
-        else:
-            seen[name] = 0
+    pairs = (
+        ((pair, None) for pair in expanded()) if names is None else zip_longest(expanded(), names)
+    )
+    seen: set[str] = set()
+    for i, (pair, given) in enumerate(pairs):
+        if pair is None or (names is not None and given is None):
+            raise ValueError("The number of names must match the number of images")
+        stem, item = pair
+        name = str(given) if given is not None else (stem or f"image_{i}")
+        name = unique_name(name, seen)
         if isinstance(item, (str, os.PathLike)):
             yield name, load_image(item)
         else:
@@ -110,26 +129,27 @@ def sample_video_frames(
     path: str | os.PathLike[str], every: float = 1.0, max_frames: int | None = None
 ) -> Iterator[tuple[float, NDArray[np.uint8]]]:
     """Yield ``(timestamp_seconds, rgb_frame)`` every ``every`` seconds of a video."""
-    if every <= 0:
-        raise ValueError("`every` must be positive")
+    if not isfinite(every) or every <= 0:
+        raise ValueError("`every` must be finite and positive")
+    if max_frames is not None and (not _is_integer(max_frames) or max_frames < 1):
+        raise ValueError("max_frames must be a positive integer or None")
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"Video not found: {p}")
     cap = cv2.VideoCapture(str(p))
-    if not cap.isOpened():
-        raise ValueError(f"Could not open video {p}")
     try:
+        if not cap.isOpened():
+            raise ValueError(f"Could not open video {p}")
         fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
-        if fps <= 0:
-            fps = 30.0
-        step = max(1, round(every * fps))
+        if not isfinite(fps) or fps <= 0:
+            raise ValueError(f"Video {p} has no valid frame rate; timestamps cannot be determined")
         index = 0
         yielded = 0
         while True:
             ok, frame = cap.read()
             if not ok:
                 break
-            if index % step == 0:
+            if index / fps + 1e-9 >= yielded * every:
                 yield (
                     index / fps,
                     np.asarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), dtype=np.uint8),

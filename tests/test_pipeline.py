@@ -6,7 +6,6 @@ import json
 import re
 from pathlib import Path
 
-import cv2
 import numpy as np
 import pandas as pd
 import pytest
@@ -248,15 +247,6 @@ def test_preprocess_conversions_cropping_and_resizing():
 
 
 # -------------------------------------------------------------------------------- video
-@pytest.fixture
-def video(tmp_path):
-    path = tmp_path / "clip.avi"
-    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (160, 120))
-    assert writer.isOpened()
-    for _ in range(25):
-        writer.write(cv2.cvtColor(street_scene(), cv2.COLOR_RGB2BGR))
-    writer.release()
-    return path
 
 
 def test_sample_video_frames_and_embed_video(video, fake_net):

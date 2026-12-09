@@ -39,6 +39,16 @@ Model weights (about 3 GB) download automatically on first use. Check your setup
 
 ## Quick start
 
+For a fully offline, model-free check after cloning and installing the package:
+
+```bash
+python examples/offline_workflow.py
+```
+
+The example verifies exact color proportions, color transport distance, and a saved-result
+round trip on synthetic images. It is a software check, not a reproduction of the study.
+
+
 ```python
 from simcitynet import SimCityNet
 

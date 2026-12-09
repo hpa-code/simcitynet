@@ -64,7 +64,9 @@ def test_matches_reference_embeddings(net, images):
     Create the reference once with ``python -m tests.test_real_models`` and commit it.
     """
     if not REFERENCE.exists():
-        pytest.skip("No reference file yet; run `python -m tests.test_real_models` to create it")
+        pytest.fail(
+            "No reviewed reference file; run `python -m tests.test_real_models`, review and version the baseline before release"
+        )
     expected = json.loads(REFERENCE.read_text())
     emb = net.embed(images)
     for name, values in expected.items():
@@ -77,5 +79,8 @@ if __name__ == "__main__":  # pragma: no cover - helper to (re)create the refere
     result = SimCityNet().embed(paths)
     REFERENCE.write_text(
         json.dumps({n: result.raw.loc[n].tolist() for n in result.names}, indent=1)
+    )
+    REFERENCE.with_name("reference_provenance.json").write_text(
+        json.dumps(result.provenance, indent=2), encoding="utf-8"
     )
     print(f"Wrote {REFERENCE} for {len(paths)} images")
